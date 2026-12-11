@@ -149,8 +149,7 @@ export function buildReferencesSettingsSectionHtml(settings = getSettings()) {
     const isOpenRouter = settings.apiType === 'openrouter';
     const isElectronHub = settings.apiType === 'electronhub';
     const isVoid = settings.apiType === 'void';
-    const isAIGate = settings.apiType === 'aigate';
-    const commonAvatarRefsVisible = (isGemini || isOpenAI || isOpenRouter || isElectronHub || isVoid || isAIGate) && refsSupported;
+    const commonAvatarRefsVisible = (isGemini || isOpenAI || isOpenRouter || isElectronHub || isVoid) && refsSupported;
     const naisteraRefsVisible = settings.apiType === 'naistera' && refsSupported;
 
     // Заголовок секции аватаров — по активному провайдеру. Provider-brand
@@ -159,7 +158,6 @@ export function buildReferencesSettingsSectionHtml(settings = getSettings()) {
     if (isOpenRouter) avatarRefsTitle = 'OpenRouter';
     else if (isElectronHub) avatarRefsTitle = 'Electron Hub';
     else if (isVoid) avatarRefsTitle = 'VoidAI / RouteMyAI';
-    else if (isAIGate) avatarRefsTitle = 'AIGate';
     else if (isOpenAI) avatarRefsTitle = 'OpenAI / GPT Image';
     else avatarRefsTitle = 'Gemini / nano-banana';
 
@@ -299,6 +297,7 @@ export function buildReferencesSettingsSectionHtml(settings = getSettings()) {
             <div id="iig_open_wardrobe_modal" class="menu_button iig-button-inline" style="width: 100%; margin-bottom: 12px;">
                 <i class="fa-solid fa-shirt"></i> ${t`Open Wardrobe`}
             </div>
+            <div id="iig_wardrobe_storage_settings"></div>
 
             <div class="iig-wardrobe-match-setting">
                 <label class="checkbox_label">
