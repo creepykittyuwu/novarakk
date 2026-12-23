@@ -6,16 +6,16 @@ import {
     catalogOutfitName, normalizeCatalogData, parseCatalogData, mergeCatalogs, filterCatalog, SW_CATALOG_DEFAULT_URLS,
 } from '../src/wardrobeCatalog.js';
 
-const [creepy, kiska, smoki] = SW_CATALOG_DEFAULT_URLS;
-assert.deepEqual(catalogUrls(''), { site: creepy, data: creepy + 'wardrobe.json' });
+const [kiska, smoki] = SW_CATALOG_DEFAULT_URLS;
+assert.deepEqual(catalogUrls(''), { site: kiska, data: kiska + 'wardrobe.json' });
 assert.deepEqual(catalogUrls('example.github.io/w'), { site: 'https://example.github.io/w/', data: 'https://example.github.io/w/wardrobe.json' });
 assert.deepEqual(catalogUrls('https://x.io/a/index.html?q=1'), { site: 'https://x.io/a/', data: 'https://x.io/a/wardrobe.json' });
 assert.deepEqual(catalogUrls('https://x.io/a/data.json'), { site: 'https://x.io/a/', data: 'https://x.io/a/data.json' });
 
 const defaults = catalogSources('');
-assert.deepEqual(defaults.map(s => s.label), ['creepykittyuwu', 'kiskasora', 'smokimioki']);
-assert.deepEqual(defaults.map(s => s.site), [creepy, kiska, smoki]);
-assert.equal(new Set(defaults.map(s => s.key)).size, 3);
+assert.deepEqual(defaults.map(s => s.label), ['kiskasora', 'smokimioki']);
+assert.deepEqual(defaults.map(s => s.site), [kiska, smoki]);
+assert.equal(new Set(defaults.map(s => s.key)).size, 2);
 const custom = catalogSources(`${kiska}\n kiskasora.github.io/wardrobe , https://shop.example.com/w/data.json`);
 assert.deepEqual(custom.map(s => s.label), ['kiskasora', 'shop.example.com']);
 

@@ -1,12 +1,11 @@
 /**
  * Каталог образов с внешних сайтов-гардеробов. Два формата:
- * creepykittyuwu/wardrobe — wardrobe.json → { chars, cats, items };
+ * wardrobe.json → { chars, cats, items };
  * smokimioki/wardrobe — wardrobe.json → [items] + characters.json.
  * Чистая логика без DOM и SillyTavern.
  */
 
 export const SW_CATALOG_DEFAULT_URLS = [
-    'https://creepykittyuwu.github.io/wardrobe/',
     'https://kiskasora.github.io/wardrobe/',
     'https://smokimioki.github.io/wardrobe/',
 ];
