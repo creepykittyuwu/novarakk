@@ -27,6 +27,7 @@ import { callVisionApi, DEFAULT_VISION_PROMPT } from './vision.js';
 import { renderWardrobeBulkCleanup } from './wardrobeBulkUi.js';
 import { SW_CATALOG_DEFAULT_URLS, catalogResolveType } from './wardrobeCatalog.js';
 import { openWardrobeCatalog, fetchCatalogImageBlob } from './wardrobeCatalogUi.js';
+import { privateRepo, getPrivateKey, setPrivateKey } from './wardrobePrivate.js';
 import { createWardrobeImageStorage, collectWardrobeImageEntries, embeddedWardrobeImage, WARDROBE_IMAGE_FOLDER } from './wardrobeStorage.js';
 import { renderWardrobeStorageStatus } from './wardrobeStorageUi.js';
 
@@ -1514,6 +1515,45 @@ function swEdit(id) {
 
 // ── Catalog (Browse) ──
 
+/** Поля ключей для закрытых гардеробов из списка каталогов. Сам ключ обратно в поле не выводится. */
+function swRenderCatalogKeys(root) {
+    if (!root) return;
+    const repos = [...new Set(String(swGetSettings().catalogUrl || '').split(/[\s,]+/).map(privateRepo).filter(Boolean))];
+    if (root.dataset.repos === repos.join('|') && root.childElementCount) return;
+    root.dataset.repos = repos.join('|');
+    root.innerHTML = repos.map(repo => `
+        <div class="sw-catalog-key" data-repo="${esc(repo)}" style="margin-top:8px;">
+            <label><i class="fa-solid fa-key"></i> Ключ для ${esc(repo)}</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+                <input type="password" class="text_pole" autocomplete="off" spellcheck="false" style="flex:1;min-width:0;">
+                <button type="button" class="menu_button" data-act="save" title="Запомнить ключ в этом браузере"><i class="fa-solid fa-check"></i></button>
+                <button type="button" class="menu_button" data-act="forget" title="Забыть ключ"><i class="fa-solid fa-trash-can"></i></button>
+            </div>
+        </div>`).join('') + (repos.length ? '<div class="sw-quick-hint">Ключ GitHub только для этого репозитория, права Contents: Read-only. Хранится в этом браузере без шифрования и в настройки Таверны не попадает.</div>' : '');
+    for (const row of root.querySelectorAll('.sw-catalog-key')) {
+        const { repo } = row.dataset;
+        const input = row.querySelector('input');
+        const forget = row.querySelector('[data-act="forget"]');
+        const paint = () => {
+            const saved = !!getPrivateKey(repo);
+            input.value = '';
+            input.placeholder = saved ? 'Ключ сохранён' : 'github_pat_…';
+            forget.hidden = !saved;
+        };
+        const save = () => {
+            if (!input.value.trim()) return;
+            const kept = setPrivateKey(repo, input.value);
+            paint();
+            if (kept) toastr.success('Ключ сохранён в этом браузере', 'Каталог образов', { timeOut: 2500 });
+            else toastr.warning('Браузер не дал запомнить ключ, он проработает до перезагрузки', 'Каталог образов');
+        };
+        row.querySelector('[data-act="save"]').addEventListener('click', save);
+        input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); save(); } });
+        forget.addEventListener('click', () => { setPrivateKey(repo, ''); paint(); toastr.info('Ключ забыт', 'Каталог образов', { timeOut: 2000 }); });
+        paint();
+    }
+}
+
 async function swCatalogImageBase64(outfit) {
     const blob = await fetchCatalogImageBlob(outfit.img);
     const { base64 } = await swResize(blob, swGetSettings().maxDimension);
@@ -1928,7 +1968,8 @@ function swOpenQuickSettings() {
             <div class="sw-quick-row">
                 <label><i class="fa-solid fa-globe"></i> Каталог образов (Browse)</label>
                 <textarea id="sw-q-catalog-url" class="text_pole" rows="3" placeholder="${esc(SW_CATALOG_DEFAULT_URLS.join('\n'))}">${esc(swGetSettings().catalogUrl || '')}</textarea>
-                <div class="sw-quick-hint">Сайты-гардеробы с файлом <code>wardrobe.json</code>, по одному на строку. Пусто — сайты по умолчанию: ${SW_CATALOG_DEFAULT_URLS.map(url => esc(url.replace(/^https:\/\//, ''))).join(', ')}.</div>
+                <div class="sw-quick-hint">Сайты-гардеробы с файлом <code>wardrobe.json</code>, по одному на строку. Пусто — сайты по умолчанию: ${SW_CATALOG_DEFAULT_URLS.map(url => esc(url.replace(/^https:\/\//, ''))).join(', ')}. Закрытый гардероб: <code>github.com/владелец/репозиторий</code>, ниже появится поле для ключа.</div>
+                <div id="sw-q-catalog-keys"></div>
             </div>
 
             <div class="sw-quick-tags">
@@ -1988,8 +2029,11 @@ function swOpenQuickSettings() {
     panel.querySelector('#sw-q-tryon-avatar')?.addEventListener('change', (e) => {
         swGetSettings().tryOnAsAvatar = e.target.checked; swSave();
     });
+    const keysEl = panel.querySelector('#sw-q-catalog-keys');
+    swRenderCatalogKeys(keysEl);
     panel.querySelector('#sw-q-catalog-url')?.addEventListener('input', (e) => {
         swGetSettings().catalogUrl = e.target.value.trim(); swSave();
+        swRenderCatalogKeys(keysEl);
     });
 
     const save = () => ctx.saveSettingsDebounced();

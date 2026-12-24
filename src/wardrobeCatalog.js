@@ -5,6 +5,8 @@
  * Чистая логика без DOM и SillyTavern.
  */
 
+import { privateRepo, privateSite } from './wardrobePrivate.js';
+
 export const SW_CATALOG_DEFAULT_URLS = [
     'https://kiskasora.github.io/wardrobe/',
     'https://smokimioki.github.io/wardrobe/',
@@ -45,6 +47,8 @@ const SW_CATALOG_NAME_LEAD = /^(?:the|this)\s+(?:outfit|look|ensemble|character|
 
 export function catalogUrls(rawUrl) {
     let url = String(rawUrl || '').trim() || SW_CATALOG_DEFAULT_URLS[0];
+    const repo = privateRepo(url);
+    if (repo) return { site: privateSite(repo), data: privateSite(repo) + 'wardrobe.json' };
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
     if (/\.json(\?.*)?$/i.test(url)) {
         return { site: url.replace(/[^/]*\.json(\?.*)?$/i, ''), data: url };
@@ -61,7 +65,9 @@ export function catalogSources(raw) {
         const { site, data } = catalogUrls(entry);
         if (sources.some(s => s.data === data)) continue;
         let label = site;
-        try {
+        const repo = privateRepo(site);
+        if (repo) label = '🔒 ' + repo.split('/')[1];
+        else try {
             const host = new URL(site).hostname;
             label = host.endsWith('.github.io') ? host.slice(0, -'.github.io'.length) : host;
         } catch { /* keep the raw site as label */ }
