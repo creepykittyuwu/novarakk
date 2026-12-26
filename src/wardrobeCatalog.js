@@ -172,13 +172,16 @@ export function parseCatalogData(data, siteUrl, source = { key: '', label: '' })
         if (!cat?.id) continue;
         const owner = charById.get(cat.char) || null;
         const key = catalogCategoryKey(cat.name, owner?.name);
-        catById.set(cat.id, { name: String(cat.name || '').trim(), key, owner });
+        const subs = (Array.isArray(cat.subs) ? cat.subs : []).filter(s => s?.id)
+            .map(s => ({ id: String(s.id), name: String(s.name || '').trim() || String(s.id) }));
+        catById.set(cat.id, { id: scoped(cat.id), name: String(cat.name || '').trim(), key, owner, img: absolute(cat.img), subs });
     }
     const outfits = [];
     for (const item of items) {
         const img = absolute(item?.img);
         if (!item?.id || !img) continue;
         const cat = catById.get(item.cat) || null;
+        const sub = cat?.subs.find(s => s.id === String(item.sub)) || null;
         const desc = String(item.desc || '').replace(/\s+/g, ' ').trim();
         outfits.push({
             id: String(item.id),
@@ -187,6 +190,9 @@ export function parseCatalogData(data, siteUrl, source = { key: '', label: '' })
             fav: !!item.fav,
             catName: cat?.name || '',
             key: cat?.key || '',
+            catId: cat?.id || '',
+            subId: sub?.id || '',
+            subName: sub?.name || '',
             charId: cat?.owner?.id || '',
             charName: cat?.owner?.name || '',
             source: source.key,
@@ -195,7 +201,17 @@ export function parseCatalogData(data, siteUrl, source = { key: '', label: '' })
         });
     }
     const usedChars = new Set(outfits.map(o => o.charId));
+    const shelves = [...catById.values()].map(cat => ({
+        id: cat.id,
+        name: cat.key || 'Без названия',
+        key: cat.key,
+        img: cat.img || outfits.find(o => o.catId === cat.id)?.img || '',
+        subs: cat.subs,
+        charId: cat.owner?.id || '',
+        source: source.key,
+    })).filter(shelf => outfits.some(o => o.catId === shelf.id));
     return {
+        shelves,
         chars: [...charById.values()].filter(c => usedChars.has(c.id)),
         keys: [...new Set(outfits.map(o => o.key).filter(Boolean))],
         outfits,
@@ -205,17 +221,30 @@ export function parseCatalogData(data, siteUrl, source = { key: '', label: '' })
 export function mergeCatalogs(parts) {
     return {
         chars: parts.flatMap(p => p.chars),
+        shelves: parts.flatMap(p => p.shelves),
         keys: [...new Set(parts.flatMap(p => p.keys))],
         outfits: parts.flatMap(p => p.outfits),
     };
 }
 
-export function filterCatalog(outfits, { source = '', charId = '', key = '', favOnly = false } = {}) {
+/** Слова ищутся с начала, чтобы red не находил layered. */
+function searchText(value) {
+    return String(value || '').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function filterCatalog(outfits, { source = '', charId = '', key = '', catId = '', subId = '', query = '', favOnly = false } = {}) {
+    const words = searchText(query).split(' ').filter(Boolean);
     return outfits.filter(o => {
         if (source && o.source !== source) return false;
         if (charId && o.charId !== charId) return false;
         if (key && o.key !== key) return false;
+        if (catId && o.catId !== catId) return false;
+        if (subId && o.subId !== subId) return false;
         if (favOnly && !o.fav) return false;
+        if (words.length) {
+            const text = ` ${searchText([o.name, o.catName, o.subName, o.charName, o.desc].join(' '))}`;
+            if (!words.every(word => text.includes(` ${word}`))) return false;
+        }
         return true;
     });
 }

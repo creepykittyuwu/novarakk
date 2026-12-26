@@ -19,6 +19,9 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({
 // Закрытые каталоги кэшируются только в памяти вкладки, не на диске.
 const privateCache = new Map();
 
+// Где остановились в прошлый раз (до перезагрузки страницы).
+let lastPlace = null;
+
 function readCache(dataUrl) {
     const repo = privateRepo(dataUrl);
     if (repo) return (getPrivateKey(repo) && privateCache.get(dataUrl)) || null;
@@ -86,15 +89,20 @@ export function openWardrobeCatalog(adapters) {
         <div class="iig-style-modal sw-catalog-modal">
             <div class="iig-style-modal-head">
                 <span class="iig-style-modal-title"><i class="fa-solid fa-globe"></i> Каталог образов <span class="sw-catalog-target">→ ${esc(targetLabel)}</span></span>
-                <a class="iig-style-source-link sw-catalog-site" href="${esc(privatePage(sources[0].site))}" target="_blank" rel="noopener" title="Открыть сайт"><i class="fa-solid fa-arrow-up-right-from-square"></i> Сайт</a>
+                <a class="iig-style-source-link sw-catalog-site" href="${esc(privatePage(sources[0].site))}" target="_blank" rel="noopener" title="Открыть сайт"><i class="fa-solid fa-arrow-up-right-from-square"></i></a>
                 <div class="iig-style-refresh menu_button sw-catalog-sync" title="Добавить все категории сайта как типы одежды"><i class="fa-solid fa-tags"></i></div>
                 <div class="iig-style-refresh menu_button sw-catalog-refresh" title="Обновить каталог"><i class="fa-solid fa-rotate"></i></div>
                 <div class="iig-style-refresh menu_button sw-catalog-close" title="Закрыть"><i class="fa-solid fa-xmark"></i></div>
             </div>
             <div class="sw-catalog-filters">
-                <div class="iig-style-filters sw-catalog-sources" ${sources.length > 1 ? '' : 'hidden'}></div>
-                <div class="iig-style-filters sw-catalog-chars"></div>
-                <div class="iig-style-filters sw-catalog-keys"></div>
+                <div class="sw-catalog-tools">
+                    <label class="sw-catalog-search"><i class="fa-solid fa-magnifying-glass"></i><input type="search" placeholder="Поиск: corset, red, Кокетка…" autocomplete="off" spellcheck="false"></label>
+                    <button type="button" class="iig-style-chip sw-catalog-fav" title="Только любимые" hidden></button>
+                </div>
+                <div class="iig-style-filters sw-catalog-sources" hidden></div>
+                <div class="iig-style-filters sw-catalog-chars" hidden></div>
+                <div class="sw-catalog-crumb" hidden></div>
+                <div class="iig-style-filters sw-catalog-subs" hidden></div>
             </div>
             <div class="iig-style-body sw-catalog-body"><div class="iig-style-loading">Загрузка каталога…</div></div>
         </div>`;
@@ -104,21 +112,35 @@ export function openWardrobeCatalog(adapters) {
     const bodyEl = overlay.querySelector('.sw-catalog-body');
     const sourcesEl = overlay.querySelector('.sw-catalog-sources');
     const charsEl = overlay.querySelector('.sw-catalog-chars');
-    const keysEl = overlay.querySelector('.sw-catalog-keys');
+    const crumbEl = overlay.querySelector('.sw-catalog-crumb');
+    const subsEl = overlay.querySelector('.sw-catalog-subs');
+    const favEl = overlay.querySelector('.sw-catalog-fav');
+    const searchEl = overlay.querySelector('.sw-catalog-search input');
     const siteLink = overlay.querySelector('.sw-catalog-site');
-    const state = { source: '', charId: '', key: '', favOnly: false, limit: SW_CATALOG_PAGE_SIZE };
+    const state = {
+        source: '', charId: '', catId: '', subId: '', query: '', favOnly: false,
+        ...(lastPlace?.url === url ? lastPlace.state : {}), limit: SW_CATALOG_PAGE_SIZE,
+    };
+    searchEl.value = state.query;
+    let homeScroll = 0;
+    let searchTimer = 0;
+    let moreObserver = null;
     const datasets = new Map();
     const errors = new Map();
     let pending = sources.length;
-    let catalog = { chars: [], keys: [], outfits: [] };
+    let catalog = { chars: [], shelves: [], keys: [], outfits: [] };
 
     const onKey = (event) => {
         if (event.key !== 'Escape' || document.getElementById('sw-form-overlay')) return;
         event.stopImmediatePropagation();
-        close();
+        if (isHome()) close(); else goHome();
     };
     function close() {
         document.removeEventListener('keydown', onKey, true);
+        moreObserver?.disconnect();
+        clearTimeout(searchTimer);
+        const { source, charId, catId, subId, query, favOnly } = state;
+        lastPlace = { url, state: { source, charId, catId, subId, query, favOnly } };
         overlay.remove();
     }
     document.addEventListener('keydown', onKey, true);
@@ -138,11 +160,33 @@ export function openWardrobeCatalog(adapters) {
     };
 
     const resetPaging = () => { state.limit = SW_CATALOG_PAGE_SIZE; };
-    const inSource = () => filterCatalog(catalog.outfits, { source: state.source });
-    const scoped = () => filterCatalog(catalog.outfits, { source: state.source, charId: state.charId, favOnly: state.favOnly });
+    const isHome = () => !state.catId && !state.query.trim() && !state.favOnly;
+    const scoped = () => filterCatalog(catalog.outfits, { source: state.source, charId: state.charId });
+    const shelfNow = () => catalog.shelves.find(shelf => shelf.id === state.catId) || null;
+
+    function goHome() {
+        state.catId = '';
+        state.subId = '';
+        state.query = '';
+        state.favOnly = false;
+        searchEl.value = '';
+        resetPaging();
+        renderAll();
+        bodyEl.scrollTop = homeScroll;
+    }
+
+    const openShelf = (id) => {
+        homeScroll = bodyEl.scrollTop;
+        state.catId = id;
+        state.subId = '';
+        resetPaging();
+        renderAll();
+        bodyEl.scrollTop = 0;
+    };
 
     const renderSources = () => {
-        if (sources.length < 2) return;
+        sourcesEl.hidden = sources.length < 2 || !isHome();
+        if (sourcesEl.hidden) return;
         const count = key => catalog.outfits.filter(o => !key || o.source === key).length;
         const mark = (s) => {
             if (errors.has(s.key) && !datasets.has(s.key)) return `<i class="fa-solid fa-triangle-exclamation" title="${esc(errors.get(s.key))}"></i>`;
@@ -155,80 +199,117 @@ export function openWardrobeCatalog(adapters) {
             button.addEventListener('click', () => {
                 state.source = button.dataset.source || '';
                 state.charId = '';
-                state.key = '';
-                resetPaging();
                 renderAll();
+                bodyEl.scrollTop = 0;
             });
         }
     };
 
     const renderChars = () => {
-        const base = inSource();
+        const base = filterCatalog(catalog.outfits, { source: state.source });
+        const list = catalog.chars.filter(c => !state.source || c.source === state.source);
+        charsEl.hidden = !isHome() || list.length < 2;
+        if (charsEl.hidden) return;
         const count = id => base.filter(o => !id || o.charId === id).length;
-        const scopeChars = catalog.chars.filter(c => !state.source || c.source === state.source);
-        const chars = scopeChars.length > 1 ? [{ id: '', name: 'Все персонажи' }, ...scopeChars] : [];
-        const favCount = base.filter(o => o.fav && (!state.charId || o.charId === state.charId)).length;
-        if (!favCount) state.favOnly = false;
-        charsEl.hidden = !favCount && !chars.length;
-        charsEl.innerHTML = (favCount ? `<button type="button" class="iig-style-chip ${state.favOnly ? 'active' : ''}" data-fav title="Только любимые на сайте"><i class="fa-solid fa-heart"></i> ${favCount}</button>` : '')
-            + chars.map(c => `
-            <button type="button" class="iig-style-chip ${state.charId === c.id ? 'active' : ''}" data-char="${esc(c.id)}">
-                ${c.img ? `<img class="sw-catalog-avatar" ${catalogImageAttr(c.img, esc)} alt="" loading="lazy">` : (c.id ? '' : '<i class="fa-solid fa-users"></i>')}
-                ${esc(c.name)} <span class="sw-chip-count">${count(c.id)}</span>
+        const left = charsEl.scrollLeft;
+        charsEl.innerHTML = [{ id: '', name: 'Все' }, ...list].map(c => `
+            <button type="button" class="sw-catalog-person ${state.charId === c.id ? 'active' : ''}" data-char="${esc(c.id)}">
+                <span class="sw-catalog-face"><i class="fa-solid ${c.id ? 'fa-user' : 'fa-users'}"></i>${c.img ? `<img ${catalogImageAttr(c.img, esc)} alt="" loading="lazy">` : ''}</span>
+                <span class="sw-catalog-person-name">${esc(c.name)}</span>
+                <span class="sw-chip-count">${count(c.id)}</span>
             </button>`).join('');
+        charsEl.scrollLeft = left;
         showPrivateImages(charsEl);
-        charsEl.querySelector('[data-fav]')?.addEventListener('click', () => {
-            state.favOnly = !state.favOnly;
-            resetPaging();
-            renderAll();
-        });
         for (const button of charsEl.querySelectorAll('[data-char]')) {
             button.addEventListener('click', () => {
                 state.charId = button.dataset.char || '';
-                state.key = '';
-                resetPaging();
                 renderAll();
+                bodyEl.scrollTop = 0;
             });
         }
     };
 
-    const renderKeys = () => {
-        const base = scoped();
-        const counts = new Map();
-        for (const o of base) counts.set(o.key, (counts.get(o.key) || 0) + 1);
-        if (state.key && !counts.has(state.key)) state.key = '';
-        const keys = catalog.keys.filter(key => counts.has(key));
-        keysEl.innerHTML = `<button type="button" class="iig-style-chip ${state.key ? '' : 'active'}" data-key="">Все типы <span class="sw-chip-count">${base.length}</span></button>`
-            + keys.map(key => {
-                const view = typeView(key);
-                return `<button type="button" class="iig-style-chip ${state.key === key ? 'active' : ''} ${view.known ? '' : 'sw-catalog-new-type'}" data-key="${esc(key)}" title="${view.known ? `Тип гардероба: ${esc(view.label)}` : 'Такого типа ещё нет — создастся при добавлении'}">
-                    <i class="fa-solid ${esc(view.icon)}"></i> ${esc(key)} <span class="sw-chip-count">${counts.get(key)}</span>
-                </button>`;
-            }).join('');
-        for (const button of keysEl.querySelectorAll('[data-key]')) {
+    const renderFav = () => {
+        const count = scoped().filter(o => o.fav && (!state.catId || o.catId === state.catId)).length;
+        if (!count) state.favOnly = false;
+        favEl.hidden = !count;
+        favEl.classList.toggle('active', state.favOnly);
+        favEl.innerHTML = `<i class="fa-solid fa-heart"></i> ${count}`;
+    };
+
+    /** Строка «назад» и подполки открытой полки. */
+    const renderPlace = () => {
+        const shelf = shelfNow();
+        crumbEl.hidden = isHome();
+        subsEl.hidden = true;
+        if (crumbEl.hidden) return;
+        const found = filterCatalog(catalog.outfits, state).length;
+        const owner = catalog.chars.find(c => c.id === (shelf?.charId || state.charId))?.name || '';
+        crumbEl.innerHTML = `<button type="button" class="sw-catalog-back"><i class="fa-solid fa-chevron-left"></i> Полки</button>
+            <span class="sw-catalog-place">${esc(shelf ? shelf.name : (state.catId ? '…' : (state.query.trim() ? 'Поиск' : 'Любимые')))}${owner ? `<small>${esc(owner)}</small>` : ''}</span>
+            <span class="sw-chip-count">${found}</span>`;
+        crumbEl.querySelector('.sw-catalog-back').addEventListener('click', goHome);
+        if (!shelf?.subs.length) return;
+        const base = filterCatalog(catalog.outfits, { ...state, subId: '' });
+        const count = id => base.filter(o => o.subId === id).length;
+        const subs = shelf.subs.filter(sub => sub.id === state.subId || count(sub.id));
+        if (subs.length < 2 && !state.subId) return;
+        subsEl.hidden = false;
+        subsEl.innerHTML = `<button type="button" class="iig-style-chip ${state.subId ? '' : 'active'}" data-sub="">Всё <span class="sw-chip-count">${base.length}</span></button>`
+            + subs.map(sub => `<button type="button" class="iig-style-chip ${state.subId === sub.id ? 'active' : ''}" data-sub="${esc(sub.id)}">${esc(sub.name)} <span class="sw-chip-count">${count(sub.id)}</span></button>`).join('');
+        for (const button of subsEl.querySelectorAll('[data-sub]')) {
             button.addEventListener('click', () => {
-                state.key = button.dataset.key || '';
+                const top = subsEl.scrollTop;
+                state.subId = button.dataset.sub || '';
                 resetPaging();
-                renderKeys();
+                renderPlace();
                 renderGrid();
+                subsEl.scrollTop = top;
+                bodyEl.scrollTop = 0;
             });
+        }
+    };
+
+    /** Полки с обложками, по персонажам. */
+    const renderShelves = () => {
+        const counts = new Map();
+        for (const o of scoped()) counts.set(o.catId, (counts.get(o.catId) || 0) + 1);
+        const shelves = catalog.shelves.filter(shelf => counts.has(shelf.id));
+        const owners = [...new Set(shelves.map(shelf => shelf.charId))];
+        bodyEl.innerHTML = owners.map((id) => {
+            const name = catalog.chars.find(c => c.id === id)?.name || 'Без персонажа';
+            return `<section class="sw-catalog-section">
+                ${state.charId || owners.length < 2 ? '' : `<h4 class="sw-catalog-owner"><span>${esc(name)}</span></h4>`}
+                <div class="sw-catalog-shelves">${shelves.filter(shelf => shelf.charId === id).map(shelf => `
+                    <button type="button" class="sw-catalog-shelf" data-shelf="${esc(shelf.id)}" title="${esc(shelf.name)}">
+                        <i class="fa-solid ${esc(typeView(shelf.key).icon)} sw-catalog-shelf-icon"></i>
+                        ${shelf.img ? `<img ${catalogImageAttr(shelf.img, esc)} alt="" loading="lazy" decoding="async">` : ''}
+                        <span class="sw-catalog-shelf-label"><b>${esc(shelf.name)}</b><small>${counts.get(shelf.id)}</small></span>
+                    </button>`).join('')}</div>
+            </section>`;
+        }).join('');
+        showPrivateImages(bodyEl);
+        for (const button of bodyEl.querySelectorAll('[data-shelf]')) {
+            button.addEventListener('click', () => openShelf(button.dataset.shelf));
         }
     };
 
     const cardHtml = (o, added) => {
         const view = typeView(o.key);
         const isAdded = added.has(o.id);
-        const owner = [o.charName && !state.charId ? o.charName : '', sources.length > 1 && !state.source ? o.sourceLabel : '']
-            .filter(Boolean).map(esc).join(' · ');
+        const place = [
+            state.catId ? '' : o.key, state.subId ? '' : o.subName,
+            state.catId || state.charId ? '' : o.charName,
+            state.catId || state.source || sources.length < 2 ? '' : o.sourceLabel,
+        ].filter(Boolean).map(esc).join(' · ');
         return `<article class="sw-catalog-card ${isAdded ? 'sw-catalog-added' : ''}" data-id="${esc(o.id)}">
             <button type="button" class="sw-catalog-preview" data-act="pick" title="Открыть в форме: примерка, правка названия и типа">
                 <img ${catalogImageAttr(o.img, esc)} alt="" loading="lazy" decoding="async">
                 ${o.fav ? '<span class="sw-catalog-fav-badge"><i class="fa-solid fa-heart"></i></span>' : ''}
             </button>
             <div class="sw-catalog-info">
-                <span class="sw-catalog-name" title="${esc(o.name)}">${esc(o.name)}</span>
-                <span class="sw-catalog-meta"><i class="fa-solid ${esc(view.icon)}"></i> ${esc(view.label)}${owner ? ` · ${owner}` : ''}</span>
-                ${o.desc ? `<span class="sw-catalog-desc">${esc(o.desc)}</span>` : ''}
+                <span class="sw-catalog-name" title="${esc(o.desc || o.name)}">${esc(o.name)}</span>
+                ${place ? `<span class="sw-catalog-meta"><i class="fa-solid ${esc(view.icon)}"></i> ${place}</span>` : ''}
             </div>
             <div class="sw-catalog-actions">
                 <button type="button" class="menu_button sw-catalog-quick" data-act="quick" title="${isAdded ? 'Уже в гардеробе — добавить ещё раз' : 'Сразу добавить в гардероб'}">
@@ -239,6 +320,11 @@ export function openWardrobeCatalog(adapters) {
     };
 
     const renderGrid = () => {
+        moreObserver?.disconnect();
+        if (isHome() && catalog.shelves.length) {
+            renderShelves();
+            return;
+        }
         const visible = filterCatalog(catalog.outfits, state);
         if (!visible.length) {
             const failed = [...errors.entries()].filter(([key]) => !datasets.has(key));
@@ -267,11 +353,18 @@ export function openWardrobeCatalog(adapters) {
             more.hidden = rest <= 0;
             more.textContent = `Ещё ${Math.min(rest, SW_CATALOG_PAGE_SIZE)} из ${rest}`;
         };
-        more.addEventListener('click', () => {
+        const next = () => {
             state.limit = shown + SW_CATALOG_PAGE_SIZE;
             appendUpTo(state.limit);
-        });
+        };
+        more.addEventListener('click', next);
         appendUpTo(state.limit);
+        if (typeof IntersectionObserver === 'function') {
+            moreObserver = new IntersectionObserver((entries) => {
+                if (entries.some(entry => entry.isIntersecting) && !more.hidden) next();
+            }, { root: bodyEl, rootMargin: '600px' });
+            moreObserver.observe(more);
+        }
     };
 
     function bindCard(card) {
@@ -288,7 +381,6 @@ export function openWardrobeCatalog(adapters) {
                 await quickAdd(outfit);
                 card.classList.add('sw-catalog-added');
                 icon.className = 'fa-solid fa-check';
-                renderKeys();
             } catch (error) {
                 icon.className = 'fa-solid fa-plus';
                 toastr.error('Не удалось добавить: ' + String(error.message || error), 'Каталог образов');
@@ -300,17 +392,51 @@ export function openWardrobeCatalog(adapters) {
 
     function renderAll() {
         siteLink.href = privatePage((sources.find(s => s.key === state.source) || sources[0]).site);
+        renderFav();
         renderSources();
         renderChars();
-        renderKeys();
+        renderPlace();
         renderGrid();
     }
+
+    /** После сохранения формы список остаётся на месте, меняются только галочки. */
+    function markAdded() {
+        const added = addedIds();
+        for (const card of bodyEl.querySelectorAll('.sw-catalog-card')) {
+            const isAdded = added.has(card.dataset.id);
+            card.classList.toggle('sw-catalog-added', isAdded);
+            card.querySelector('[data-act="quick"] i').className = `fa-solid ${isAdded ? 'fa-check' : 'fa-plus'}`;
+        }
+    }
+
+    favEl.addEventListener('click', () => {
+        state.favOnly = !state.favOnly;
+        resetPaging();
+        renderAll();
+        bodyEl.scrollTop = 0;
+    });
+    searchEl.addEventListener('input', () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(() => {
+            state.query = searchEl.value;
+            resetPaging();
+            renderAll();
+            bodyEl.scrollTop = 0;
+        }, 200);
+    });
 
     const rebuild = () => {
         catalog = mergeCatalogs(sources.filter(s => datasets.has(s.key))
             .map(s => parseCatalogData(datasets.get(s.key), s.site, s)));
-        if (state.charId && !catalog.chars.some(c => c.id === state.charId)) state.charId = '';
+        // Пока сайты догружаются, сохранённое место не сбрасываем.
+        if (!pending) {
+            if (state.charId && !catalog.chars.some(c => c.id === state.charId)) state.charId = '';
+            if (state.catId && !shelfNow()) { state.catId = ''; state.subId = ''; }
+            if (state.subId && !shelfNow()?.subs.some(sub => sub.id === state.subId)) state.subId = '';
+        }
+        const top = bodyEl.scrollTop;
         renderAll();
+        bodyEl.scrollTop = top;
     };
 
     overlay.querySelector('.sw-catalog-sync').addEventListener('click', () => {
@@ -365,9 +491,9 @@ export function openWardrobeCatalog(adapters) {
             .catch(() => true)
             .then(changed => {
                 pending--;
-                if (overlay.isConnected && (changed || !hadData)) rebuild();
+                if (overlay.isConnected && (changed || !hadData || !pending)) rebuild();
             });
     }
 
-    return { close, refresh: renderAll };
+    return { close, refresh: markAdded };
 }

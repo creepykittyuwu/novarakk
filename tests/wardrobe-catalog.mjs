@@ -70,6 +70,26 @@ assert.equal(filterCatalog(parsed.outfits, { key: 'sport' })[0].id, 'i1');
 assert.equal(filterCatalog(parsed.outfits, { favOnly: true }).length, 1);
 assert.equal(filterCatalog(parsed.outfits, { charId: 'ch1', key: 'Canon' }).length, 0);
 
+const shelved = parseCatalogData({
+    chars: data.chars,
+    cats: [{ id: 'c1', name: 'Alt', char: 'ch1', img: 'images/c1.jpg', subs: [{ id: 't1', name: 'Рок' }, { id: 't2', name: 'Гранж' }] }, { id: 'c2', name: 'Canon', char: 'ch2' }, { id: 'c3', name: 'Пусто', char: 'ch2' }],
+    items: [
+        { id: 'i1', cat: 'c1', sub: 't1', desc: 'Outfit: Red leather jacket.', img: 'images/i1.jpg' },
+        { id: 'i2', cat: 'c1', sub: 't2', desc: 'Outfit: Plaid shirt.', img: 'images/i2.jpg' },
+        { id: 'i3', cat: 'c2', desc: 'Outfit: Red coat.', img: 'images/i3.jpg' },
+    ],
+}, 'https://a.io/w/', { key: 'a', label: 'A' });
+assert.deepEqual(shelved.shelves.map(s => [s.id, s.name, s.charId, s.img, s.subs.length]), [
+    ['a:c1', 'Alt', 'a:ch1', 'https://a.io/w/images/c1.jpg', 2],
+    ['a:c2', 'Canon', 'a:ch2', 'https://a.io/w/images/i3.jpg', 0],
+], 'empty shelves are skipped, a shelf without a cover shows its first outfit');
+const ids = filters => filterCatalog(shelved.outfits, filters).map(o => o.id);
+assert.deepEqual(ids({ catId: 'a:c1' }), ['i1', 'i2']);
+assert.deepEqual(ids({ catId: 'a:c1', subId: 't2' }), ['i2']);
+assert.deepEqual(ids({ query: 'RED' }), ['i1', 'i3']);
+assert.deepEqual(ids({ query: 'eather' }), [], 'words match from their start');
+assert.deepEqual(ids({ query: 'рок red' }), ['i1'], 'search covers sub-shelf names');
+
 const other = {
     chars: [{ id: 'ch1', name: 'Лилит', img: 'images/ch1.jpg' }],
     cats: [{ id: 'c9', name: 'casual', char: 'ch1' }],
